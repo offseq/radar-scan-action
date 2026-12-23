@@ -109,7 +109,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/scripts/scan.sh"
 
     - if: steps.scan.outputs.sarif-file != ''
-      uses: github/codeql-action/upload-sarif@v4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.scan.outputs.sarif-file }}
         category: offseq-radar
