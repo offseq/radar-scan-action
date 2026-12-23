@@ -155,3 +155,33 @@ test('a repository without supported files skips with a warning', async () => {
   assert.equal(r.outputs.skipped, 'true');
   assert.match(r.stdout, /::warning::No supported lockfile or SBOM/);
 });
+
+test('a scan is repeated, key included, while Radar is briefly unavailable', async () => {
+  const radar = await mockRadar({ '/api/v1/scan': [{ status: 503, body: {} }, { status: 502, body: {} }, { status: 200, body: REPORT }] });
+  const { root } = prRepo();
+  const r = await runScript('scan.sh', { cwd: root, env: inputs(radar.url, { RADAR_RETRY_DELAY: '0' }) });
+  radar.close();
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual(radar.requests.map(q => q.headers['x-api-key']), Array(3).fill('secret-key'));
+  assert.deepEqual(radar.requests[2].body, radar.requests[0].body);
+});
+
+test('a scan Radar never answers ends with an error instead of hanging', async () => {
+  const radar = await mockRadar({ '/api/v1/scan': { hang: true } });
+  const { root } = prRepo();
+  const r = await runScript('scan.sh', { cwd: root, env: inputs(radar.url, { RADAR_MAX_TIME: '1', RADAR_RETRY_DELAY: '0' }) });
+  radar.close();
+  assert.equal(r.code, 1);
+  assert.equal(radar.requests.length, 3);
+  assert.match(r.stdout, /::error::Radar did not answer after 3 attempts/);
+});
+
+test('a used-up quota is reported at once, not retried', async () => {
+  const radar = await mockRadar({ '/api/v1/scan': { status: 429, body: { message: 'Daily limit reached' } } });
+  const { root } = prRepo();
+  const r = await runScript('scan.sh', { cwd: root, env: inputs(radar.url) });
+  radar.close();
+  assert.equal(r.code, 1);
+  assert.equal(radar.requests.length, 1);
+  assert.match(r.stdout, /HTTP 429\): Daily limit reached/);
+});

@@ -35,7 +35,8 @@ export function commit(root, files = {}, remove = []) {
   return git(root, 'rev-parse', 'HEAD');
 }
 
-// Replies with routes[path] = { status, body } and records every request.
+// Replies with routes[path] = { status, body } (an array: one per request, the last one repeating) and records
+// every request; { hang: true } never answers.
 export async function mockRadar(routes) {
   const requests = [];
   const server = createServer((req, res) => {
@@ -44,13 +45,15 @@ export async function mockRadar(routes) {
     req.on('end', () => {
       const url = new URL(req.url, 'http://x');
       requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), headers: req.headers, body: data ? JSON.parse(data) : null });
-      const route = routes[url.pathname] ?? { status: 404, body: { error: 'Not found' } };
+      const reply = routes[url.pathname] ?? { status: 404, body: { error: 'Not found' } };
+      const route = Array.isArray(reply) ? reply.length > 1 ? reply.shift() : reply[0] : reply;
+      if (route.hang) return;
       res.writeHead(route.status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(typeof route.body === 'function' ? route.body(requests.at(-1)) : route.body));
     });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}`, requests, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
 // Fake `gh`/`npm` on PATH: rules [{ match: regex source, stdout?, stderr?, code?, run? }] tried in order.

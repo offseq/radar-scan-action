@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=scripts/post.sh
+source "$GITHUB_ACTION_PATH/scripts/post.sh"
 
 export GH_HOST="${GITHUB_SERVER_URL#https://}"
 fix="$GITHUB_ACTION_PATH/scripts/fix.mjs"
@@ -53,8 +55,12 @@ while IFS= read -r lock <&3; do
   jq -n --rawfile manifest "$manifest" --rawfile lockfile "$lock" --arg filename "$lock" \
     --argjson config "$config_json" --argjson allowMajor "$RADAR_ALLOW_MAJOR" \
     '{manifest: $manifest, lockfile: $lockfile, filename: $filename, allowMajor: $allowMajor} + (if $config then {config: $config} else {} end)' > "$tmp/request.json"
-  status=$(curl -sS -o "$tmp/plan.json" -w '%{http_code}' -X POST "${RADAR_URL%/}/api/v1/fix/plan" \
-    -H @<(printf 'X-API-Key: %s\n' "$RADAR_API_KEY") -H 'Content-Type: application/json' --data-binary "@$tmp/request.json")
+  status=$(post /api/v1/fix/plan "$tmp/request.json" "$tmp/plan.json")
+  if [ "$status" = 000 ]; then
+    echo "::error::Radar did not answer after 3 attempts; no fix plan for $lock."
+    failed=1
+    continue
+  fi
   if [ "$status" = 403 ]; then
     echo "::warning::Fix PRs need a paid Radar plan: $(jq -r '.message // .error // empty | gsub("[\\r\\n]+"; " ")' "$tmp/plan.json" 2>/dev/null || true)"
     break

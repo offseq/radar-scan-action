@@ -159,6 +159,10 @@ Major upgrades are skipped unless `allow-major: true`. No install scripts run. O
 
 GitHub does not start workflows for pushes and pull requests made with the default `GITHUB_TOKEN`, so your checks will not run on fix pull requests by themselves. To have them run, check out with a GitHub App token or a fine-grained token and pass it as `github-token` too. If the repository does not allow GitHub Actions to create pull requests (Settings → Actions → General → Workflow permissions), the branch is pushed and the step warns.
 
+## Timeouts
+
+A request to Radar is given 150 seconds and sent up to 3 times when Radar does not answer or replies 502, 503 or 504. Each attempt Radar processes counts against your request limit. Other errors, including a used-up limit (429), fail the step at once.
+
 ## Migrating from v1
 
 - `file` is optional: without it the action discovers every supported file. Keep `file` to scan exactly one.

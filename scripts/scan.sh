@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=scripts/post.sh
+source "$GITHUB_ACTION_PATH/scripts/post.sh"
 
 die() { echo "::error::$*"; exit 1; }
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
@@ -51,8 +53,8 @@ fi
 echo "Scanning $n file(s): $(jq -r '.files | map("\(.filename) (\(.mode))") | join(", ")' "$files")"
 
 query="format=all${RADAR_FAIL_ON:+&failOn=$RADAR_FAIL_ON}${RADAR_GATE:+&gate=$RADAR_GATE}"
-status=$(curl -sS -o "$report" -w '%{http_code}' -X POST "${RADAR_URL%/}/api/v1/scan?$query" \
-  -H @<(printf 'X-API-Key: %s\n' "$RADAR_API_KEY") -H 'Content-Type: application/json' --data-binary "@$body")
+status=$(post "/api/v1/scan?$query" "$body" "$report")
+[ "$status" != 000 ] || die "Radar did not answer after 3 attempts; the scan did not run."
 if [ "$status" != 200 ]; then
   die "Radar scan failed (HTTP $status): $(jq -r '.message // .error // empty | gsub("[\\r\\n]+"; " ")' "$report" 2>/dev/null || true)"
 fi
