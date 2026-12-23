@@ -155,7 +155,7 @@ For each `package-lock.json` with a `package.json` beside it, Radar plans the up
 3. checks the new lockfile and drops any upgrade npm did not resolve to the planned version or later;
 4. force-pushes the result to `offseq-radar/fix/<directory>` (`/` and other special characters become `-`, followed by a short hash, as in `offseq-radar/fix/apps-web-119a39e1`) and opens or updates the pull request *Radar: fix N vulnerabilities in &lt;dir&gt;/package-lock.json*, listing each upgrade with its CVEs, CISA KEV and exploitation flags, major upgrades and what was left out.
 
-Major upgrades are skipped unless `allow-major: true`. No install scripts run. On a free plan the step warns and carries on.
+Major upgrades are skipped unless `allow-major: true` is set, here or as `fixes.allowMajor: true` in the configuration. No install scripts run. On a free plan the step warns and carries on.
 
 GitHub does not start workflows for pushes and pull requests made with the default `GITHUB_TOKEN`, so your checks will not run on fix pull requests by themselves. To have them run, check out with a GitHub App token or a fine-grained token and pass it as `github-token` too. If the repository does not allow GitHub Actions to create pull requests (Settings → Actions → General → Workflow permissions), the branch is pushed and the step warns.
 

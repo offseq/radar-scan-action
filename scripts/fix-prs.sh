@@ -71,15 +71,15 @@ while IFS= read -r lock <&3; do
     continue
   fi
 
-  node "$fix" filter "$tmp/plan.json" "$RADAR_ALLOW_MAJOR" > "$tmp/filtered.json" || { failed=1; continue; }
-  if [ "$(jq '.plan | length' "$tmp/filtered.json")" = 0 ]; then
+  node "$fix" unwrap "$tmp/plan.json" > "$tmp/unwrapped.json" || { failed=1; continue; }
+  if [ "$(jq '.plan | length' "$tmp/unwrapped.json")" = 0 ]; then
     echo "No fixable vulnerabilities in $lock."
     continue
   fi
 
-  node "$fix" apply "$manifest" "$tmp/filtered.json"
+  node "$fix" apply "$manifest" "$tmp/unwrapped.json"
   updates=()
-  while IFS= read -r name; do updates+=("$name"); done < <(jq -r '.plan[] | select(.strategy == "update") | .name' "$tmp/filtered.json")
+  while IFS= read -r name; do updates+=("$name"); done < <(jq -r '.plan[] | select(.strategy == "update") | .name' "$tmp/unwrapped.json")
   if ! (cd "$dir" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund &&
         { [ "${#updates[@]}" = 0 ] || npm update "${updates[@]}" --package-lock-only --ignore-scripts --no-audit --no-fund; }); then
     echo "::error::npm could not update $lock."
@@ -88,7 +88,7 @@ while IFS= read -r lock <&3; do
     continue
   fi
 
-  node "$fix" verify "$lock" "$tmp/filtered.json" > "$tmp/verified.json"
+  node "$fix" verify "$lock" "$tmp/unwrapped.json" > "$tmp/verified.json"
   jq -r '.skipped[] | "Not fixed: \(.name): \(.reason)" | gsub("[\\r\\n]+"; " ")' "$tmp/verified.json"
   if [ "$(jq '.plan | length' "$tmp/verified.json")" = 0 ]; then
     echo "::warning::npm resolved none of the planned upgrades in $lock; no fix PR."

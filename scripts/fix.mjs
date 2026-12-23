@@ -32,23 +32,11 @@ const gte = (v, to) => {
   return !!a && !!b && compareVersions(a, b) >= 0;
 };
 
-const ownsKey = (name, key) => key === name || key.startsWith(`${name}@`);
-
-export function filterMajors(response, allowMajor) {
+// Majors are in the plan only when allow-major or radar.yml's fixes.allowMajor asked for them.
+export function unwrapPlan(response) {
   const result = Array.isArray(response?.plan) ? response : response?.data;
   if (!Array.isArray(result?.plan)) throw new Error('The fix plan response has no plan');
-  const { plan } = result;
-  const skipped = [...(result.skipped ?? [])];
-  const patch = structuredClone(result.manifestPatch ?? {});
-  if (allowMajor) return { plan, skipped, manifestPatch: patch };
-  const majors = plan.filter(p => p.major);
-  for (const p of majors) {
-    skipped.push({ name: p.name, reason: `major upgrade to ${p.to}; set allow-major: true to include it` });
-    for (const section of Object.values(patch)) {
-      if (section && typeof section === 'object') for (const [key, spec] of Object.entries(section)) if (ownsKey(p.name, key) || String(spec).startsWith(`npm:${p.name}@`)) delete section[key];
-    }
-  }
-  return { plan: plan.filter(p => !p.major), skipped, manifestPatch: patch };
+  return { plan: result.plan, skipped: result.skipped ?? [], manifestPatch: result.manifestPatch ?? {} };
 }
 
 export function applyManifestPatch(text, patch) {
@@ -149,7 +137,7 @@ export function describe(result, { lockfile, report }) {
 const readJson = p => JSON.parse(readFileSync(p, 'utf8'));
 
 const COMMANDS = {
-  filter: (planFile, allowMajor) => process.stdout.write(JSON.stringify(filterMajors(readJson(planFile), allowMajor === 'true'))),
+  unwrap: planFile => process.stdout.write(JSON.stringify(unwrapPlan(readJson(planFile)))),
   apply: (manifest, planFile) => writeFileSync(manifest, applyManifestPatch(readFileSync(manifest, 'utf8'), readJson(planFile).manifestPatch)),
   verify: (lockfile, planFile) => process.stdout.write(JSON.stringify(verify(readJson(lockfile), readJson(planFile)))),
   describe: (planFile, lockfile, reportFile) =>

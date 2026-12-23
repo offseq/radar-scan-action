@@ -18,11 +18,10 @@ const lock = (lodash, qs) => JSON.stringify({
 const PLAN = {
   plan: [
     { name: 'lodash', from: '4.17.15', to: '4.17.21', direct: true, major: false, strategy: 'bump', findings: ['CVE-2021-23337'] },
-    { name: 'qs', from: '6.5.2', to: '6.5.3', direct: false, major: false, strategy: 'update', findings: ['CVE-2022-24999'] },
-    { name: 'minimist', from: '0.0.8', to: '1.2.6', direct: false, major: true, strategy: 'override', findings: ['CVE-2021-44906'] }
+    { name: 'qs', from: '6.5.2', to: '6.5.3', direct: false, major: false, strategy: 'update', findings: ['CVE-2022-24999'] }
   ],
   skipped: [{ name: 'local-thing', reason: 'file: dependency' }],
-  manifestPatch: { dependencies: { lodash: '^4.17.21' }, overrides: { 'minimist@0': '1.2.6' } }
+  manifestPatch: { dependencies: { lodash: '^4.17.21' } }
 };
 
 async function setup({ planRoute = { status: 200, body: { success: true, data: PLAN } }, newLock = lock('4.17.21', '6.5.3'), prList = '', dirs = ['web'], rules = [] } = {}) {
@@ -90,7 +89,6 @@ test('opens one fix PR per npm lockfile from the default branch without touching
   assert.deepEqual(create.args.slice(0, 10), ['pr', 'create', '--repo', 'acme/app', '--base', 'main', '--head', branch, '--title', 'Radar: fix 2 vulnerabilities in web/package-lock.json']);
   const body = readFileSync(join(r.runner, 'radar-fix', 'body.md'), 'utf8');
   assert.match(body, /\| `lodash` \| 4\.17\.15 \| 4\.17\.21 \| CVE-2021-23337 \| CISA KEV, exploited, direct \|/);
-  assert.match(body, /`minimist`: major upgrade to 1\.2\.6; set allow-major: true/);
   assert.match(body, /`local-thing`: file: dependency/);
   assert.deepEqual(JSON.parse(r.outputs['fix-prs']), ['https://github.com/acme/app/pull/9']);
 });
@@ -186,4 +184,14 @@ test('a malformed plan response fails the step', async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /::error::The fix plan response has no plan/);
   assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+test('allow-major is passed on, and a major upgrade in the plan reaches the pull request', async () => {
+  const major = { name: 'lodash', from: '3.10.1', to: '4.17.21', direct: true, major: true, strategy: 'bump', findings: ['CVE-2021-23337'] };
+  const { root, remote, radar, bin, env } = await setup({ planRoute: { status: 200, body: { data: { ...PLAN, plan: [major] } } } });
+  const r = await runScript('fix-prs.sh', { cwd: root, path: bin.dir, env: { ...env, RADAR_ALLOW_MAJOR: 'true' } });
+  radar.close();
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.equal(radar.requests[0].body.allowMajor, true);
+  assert.match(git(remote, 'show', 'offseq-radar/fix/web:web/package.json'), /"lodash": "\^4\.17\.21"/);
 });

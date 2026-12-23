@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyManifestPatch, compareVersions, describe, filterMajors, installed, isResolved, parseVersion, verify } from '../scripts/fix.mjs';
+import { applyManifestPatch, compareVersions, describe, installed, isResolved, parseVersion, unwrapPlan, verify } from '../scripts/fix.mjs';
 
 const cmp = (a, b) => Math.sign(compareVersions(parseVersion(a), parseVersion(b)));
 
@@ -15,30 +15,11 @@ test('compareVersions follows semver precedence', () => {
   assert.equal(parseVersion('latest'), null);
 });
 
-const plan = {
-  plan: [
-    { name: 'lodash', from: '4.17.15', to: '4.17.21', direct: true, major: false, strategy: 'bump', findings: ['CVE-2021-23337'] },
-    { name: 'minimist', from: '0.0.8', to: '1.2.6', direct: false, major: true, strategy: 'override', findings: ['CVE-2021-44906'] },
-    { name: '@scope/x', from: '1.0.0', to: '2.0.0', direct: true, major: true, strategy: 'bump', findings: ['GHSA-aaaa'] }
-  ],
-  skipped: [{ name: 'git-dep', reason: 'not a registry dependency' }],
-  manifestPatch: {
-    dependencies: { lodash: '^4.17.21', '@scope/x': '^2.0.0' },
-    devDependencies: {},
-    overrides: { 'minimist@0': '1.2.6', minimistic: '1.0.0' }
-  }
-};
-
-test('filterMajors drops major upgrades and their manifest keys unless allowed', () => {
-  const out = filterMajors(plan, false);
-  assert.deepEqual(out.plan.map(p => p.name), ['lodash']);
-  assert.deepEqual(out.manifestPatch, { dependencies: { lodash: '^4.17.21' }, devDependencies: {}, overrides: { minimistic: '1.0.0' } });
-  assert.deepEqual(out.skipped.map(s => s.name), ['git-dep', 'minimist', '@scope/x']);
-  assert.match(out.skipped[1].reason, /allow-major/);
-  assert.equal(plan.manifestPatch.overrides['minimist@0'], '1.2.6');
-  assert.equal(filterMajors(plan, true).plan.length, 3);
-  assert.deepEqual(filterMajors({ success: true, data: { plan: [] } }, false), { plan: [], skipped: [], manifestPatch: {} });
-  assert.throws(() => filterMajors({ success: true }, false), /no plan/);
+test('unwrapPlan reads the plan out of the response and refuses one without', () => {
+  const plan = { plan: [{ name: 'lodash' }], skipped: [{ name: 'git-dep', reason: 'git' }], manifestPatch: { dependencies: { lodash: '^4.17.21' } } };
+  assert.deepEqual(unwrapPlan({ success: true, data: plan }), plan);
+  assert.deepEqual(unwrapPlan({ success: true, data: { plan: [] } }), { plan: [], skipped: [], manifestPatch: {} });
+  assert.throws(() => unwrapPlan({ success: true }), /no plan/);
 });
 
 test('applyManifestPatch keeps indentation, key order and the trailing newline', () => {
@@ -87,13 +68,11 @@ test('isResolved checks the top level for bumps and every copy on the vulnerable
   assert.ok(!isResolved(v3, { name: 'minimist', from: 'garbage', to: '1.2.6', strategy: 'update' }));
 });
 
-test('an npm: alias is verified and filtered by the package it installs', () => {
+test('an npm: alias is verified by the package it installs', () => {
   const lock = version => ({ lockfileVersion: 3, packages: { 'node_modules/my-lodash': { name: 'lodash', version } } });
   const item = { name: 'lodash', from: '4.17.15', to: '4.17.21', strategy: 'bump' };
   assert.ok(isResolved(lock('4.17.21'), item));
   assert.ok(!isResolved(lock('4.17.15'), item));
-  const major = { plan: [{ ...item, to: '5.0.0', major: true }], skipped: [], manifestPatch: { dependencies: { 'my-lodash': 'npm:lodash@^5.0.0' } } };
-  assert.deepEqual(filterMajors(major, false).manifestPatch, { dependencies: {} });
 });
 
 test('verify keeps resolved items and reports the rest', () => {
