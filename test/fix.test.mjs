@@ -87,6 +87,15 @@ test('isResolved checks the top level for bumps and every copy on the vulnerable
   assert.ok(!isResolved(v3, { name: 'minimist', from: 'garbage', to: '1.2.6', strategy: 'update' }));
 });
 
+test('an npm: alias is verified and filtered by the package it installs', () => {
+  const lock = version => ({ lockfileVersion: 3, packages: { 'node_modules/my-lodash': { name: 'lodash', version } } });
+  const item = { name: 'lodash', from: '4.17.15', to: '4.17.21', strategy: 'bump' };
+  assert.ok(isResolved(lock('4.17.21'), item));
+  assert.ok(!isResolved(lock('4.17.15'), item));
+  const major = { plan: [{ ...item, to: '5.0.0', major: true }], skipped: [], manifestPatch: { dependencies: { 'my-lodash': 'npm:lodash@^5.0.0' } } };
+  assert.deepEqual(filterMajors(major, false).manifestPatch, { dependencies: {} });
+});
+
 test('verify keeps resolved items and reports the rest', () => {
   const out = verify(v3, {
     plan: [{ name: 'lodash', from: '4.17.15', to: '4.17.21', strategy: 'bump' }, { name: 'minimist', from: '1.2.0', to: '1.2.6', strategy: 'update' }],

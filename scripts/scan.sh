@@ -23,7 +23,7 @@ bool fail-on-incomplete "$RADAR_FAIL_ON_INCOMPLETE"
 bool upload-sarif "$RADAR_UPLOAD"
 bool fix-prs "$RADAR_FIX_PRS"
 bool allow-major "$RADAR_ALLOW_MAJOR"
-case "$RADAR_URL" in http://*|https://*) ;; *) die "api-url must start with https:// or http://" ;; esac
+[[ "$RADAR_URL" =~ ^(https://|http://(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$)) ]] || die "api-url must start with https:// (http:// only for localhost)"
 [[ "$RADAR_BASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})?$ ]] || die "Unexpected base SHA"
 [[ "$RADAR_HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})?$ ]] || die "Unexpected head SHA"
 
@@ -52,9 +52,12 @@ echo "Scanning $n file(s): $(jq -r '.files | map("\(.filename) (\(.mode))") | jo
 
 query="format=all${RADAR_FAIL_ON:+&failOn=$RADAR_FAIL_ON}${RADAR_GATE:+&gate=$RADAR_GATE}"
 status=$(curl -sS -o "$report" -w '%{http_code}' -X POST "${RADAR_URL%/}/api/v1/scan?$query" \
-  -H "X-API-Key: $RADAR_API_KEY" -H 'Content-Type: application/json' --data-binary "@$body")
+  -H @<(printf 'X-API-Key: %s\n' "$RADAR_API_KEY") -H 'Content-Type: application/json' --data-binary "@$body")
 if [ "$status" != 200 ]; then
   die "Radar scan failed (HTTP $status): $(jq -r '.message // .error // empty | gsub("[\\r\\n]+"; " ")' "$report" 2>/dev/null || true)"
+fi
+if [ -n "$RADAR_FAIL_ON" ] && ! jq -e '.data.gate' "$report" > /dev/null; then
+  die "The Radar response has no gate result, so fail-on could not be evaluated."
 fi
 
 jq -r '.markdown' "$report" >> "$GITHUB_STEP_SUMMARY"

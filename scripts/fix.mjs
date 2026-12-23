@@ -45,7 +45,7 @@ export function filterMajors(response, allowMajor) {
   for (const p of majors) {
     skipped.push({ name: p.name, reason: `major upgrade to ${p.to}; set allow-major: true to include it` });
     for (const section of Object.values(patch)) {
-      if (section && typeof section === 'object') for (const key of Object.keys(section)) if (ownsKey(p.name, key)) delete section[key];
+      if (section && typeof section === 'object') for (const [key, spec] of Object.entries(section)) if (ownsKey(p.name, key) || String(spec).startsWith(`npm:${p.name}@`)) delete section[key];
     }
   }
   return { plan: plan.filter(p => !p.major), skipped, manifestPatch: patch };
@@ -68,7 +68,7 @@ const nameFromPath = path => path.slice(path.lastIndexOf('node_modules/') + 'nod
 export function installed(lock, name) {
   if (lock.packages) {
     return Object.entries(lock.packages)
-      .filter(([path, p]) => path.includes('node_modules/') && nameFromPath(path) === name && !p.link)
+      .filter(([path, p]) => path.includes('node_modules/') && (p.name || nameFromPath(path)) === name && !p.link)
       .map(([path, p]) => ({ path, version: p.version }));
   }
   const out = [];
@@ -88,8 +88,8 @@ export function installed(lock, name) {
 export function isResolved(lock, item) {
   const copies = installed(lock, item.name);
   if (item.strategy === 'bump') {
-    const top = copies.find(c => c.path === `node_modules/${item.name}`);
-    return !!top && gte(top.version, item.to);
+    const top = copies.filter(c => c.path.lastIndexOf('node_modules/') === 0);
+    return top.some(c => gte(c.version, item.to)) && !top.some(c => c.version === item.from);
   }
   const major = parseVersion(item.from)?.nums[0];
   if (major === undefined) return false;

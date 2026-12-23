@@ -61,7 +61,7 @@ Fork and Dependabot pull requests get no secrets; there an empty key skips the s
 | `fix-prs` | `false` | Open fix pull requests for npm lockfiles. See [Fix pull requests](#fix-pull-requests). |
 | `allow-major` | `false` | Let fix pull requests cross a semver major version. |
 | `github-token` | `github.token` | Token for the comment and fix pull requests. |
-| `api-url` | `https://radar.offseq.com` | Radar base URL. |
+| `api-url` | `https://radar.offseq.com` | Radar base URL (`https://`). |
 
 `fail-on` and `gate` set in the workflow override the config.
 
@@ -100,7 +100,7 @@ fixes:
   enabled: true
   allowMajor: false
   overrides: false        # allow npm overrides for transitive dependencies
-  maxOpen: 5
+  maxOpen: 5              # Radar GitHub App only
 ```
 
 Radar validates the file and rejects unknown keys or invalid values with a precise message, which fails the step. Ignored findings and findings you marked as not exploitable in the Radar console stay in the report as suppressed, never count towards the gate, and carry a SARIF suppression so code scanning shows them as dismissed.
@@ -153,7 +153,7 @@ For each `package-lock.json` with a `package.json` beside it, Radar plans the up
 1. rewrites direct dependency ranges in `package.json`, keeping its indentation and range prefix (`^`, `~` or exact), and adds `overrides` when the config allows them;
 2. runs `npm install --package-lock-only --ignore-scripts --no-audit --no-fund`, then `npm update <name> --package-lock-only --ignore-scripts` for transitive packages;
 3. checks the new lockfile and drops any upgrade npm did not resolve to the planned version or later;
-4. force-pushes the result to `offseq-radar/fix/<directory>` and opens or updates the pull request *Radar: fix N vulnerabilities in &lt;dir&gt;/package-lock.json*, listing each upgrade with its CVEs, CISA KEV and exploitation flags, major upgrades and what was left out.
+4. force-pushes the result to `offseq-radar/fix/<directory>` (`/` and other special characters become `-`, followed by a short hash, as in `offseq-radar/fix/apps-web-119a39e1`) and opens or updates the pull request *Radar: fix N vulnerabilities in &lt;dir&gt;/package-lock.json*, listing each upgrade with its CVEs, CISA KEV and exploitation flags, major upgrades and what was left out.
 
 Major upgrades are skipped unless `allow-major: true`. No install scripts run. On a free plan the step warns and carries on.
 

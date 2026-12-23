@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commit, git, mockRadar, repo, runScript, stubBin, tmp } from './helpers.mjs';
@@ -24,26 +25,30 @@ const PLAN = {
   manifestPatch: { dependencies: { lodash: '^4.17.21' }, overrides: { 'minimist@0': '1.2.6' } }
 };
 
-async function setup({ planRoute = { status: 200, body: { success: true, data: PLAN } }, newLock = lock('4.17.21', '6.5.3'), prList = '' } = {}) {
+async function setup({ planRoute = { status: 200, body: { success: true, data: PLAN } }, newLock = lock('4.17.21', '6.5.3'), prList = '', dirs = ['web'], rules = [] } = {}) {
   const remote = tmp();
   git(remote, 'init', '-q', '--bare', '-b', 'main');
   const root = repo();
-  const start = commit(root, { 'web/package.json': MANIFEST, 'web/package-lock.json': lock('4.17.15', '6.5.2'), '.github/radar.yml': 'fixes:\n  enabled: true\n' });
+  const start = commit(root, {
+    ...Object.fromEntries(dirs.flatMap(d => [[`${d}/package.json`, MANIFEST], [`${d}/package-lock.json`, lock('4.17.15', '6.5.2')]])),
+    '.github/radar.yml': 'fixes:\n  enabled: true\n'
+  });
   git(root, 'remote', 'add', 'origin', remote);
   git(root, 'push', '-q', 'origin', 'main');
   const scratch = tmp();
   const files = join(scratch, 'files.json');
-  writeFileSync(files, JSON.stringify({ files: [{ filename: 'web/package-lock.json', mode: 'full' }, { filename: 'yarn.lock', mode: 'full' }] }));
+  writeFileSync(files, JSON.stringify({ files: [...dirs.map(d => `${d}/package-lock.json`), 'yarn.lock'].map(filename => ({ filename, mode: 'full' })) }));
   const report = join(scratch, 'report.json');
   writeFileSync(report, JSON.stringify({ data: { findings: [{ purl: 'pkg:npm/lodash@4.17.15', cveId: 'CVE-2021-23337', kev: true, exploited: true, file: 'web/package-lock.json' }] } }));
   writeFileSync(join(scratch, 'new-lock.json'), newLock);
   const radar = await mockRadar({ '/api/v1/fix/plan': planRoute });
   const bin = stubBin([
+    ...rules,
     { match: '^gh api repos/acme/app --jq .default_branch$', stdout: 'main\n' },
     { match: '^gh pr list', stdout: prList },
     { match: '^gh pr create', stdout: 'https://github.com/acme/app/pull/9\n' },
     { match: '^gh pr edit', stdout: '' },
-    { match: '^npm install --package-lock-only --ignore-scripts --no-audit --no-fund$', copy: [join(scratch, 'new-lock.json'), join(root, 'web/package-lock.json')] },
+    { match: '^npm install --package-lock-only --ignore-scripts --no-audit --no-fund$', copy: [join(scratch, 'new-lock.json'), 'package-lock.json'] },
     { match: '^npm update [^ ]+ --package-lock-only --ignore-scripts --no-audit --no-fund$', stdout: '' }
   ]);
   const env = {
@@ -91,7 +96,7 @@ test('opens one fix PR per npm lockfile from the default branch without touching
 });
 
 test('an existing fix PR is updated and unresolved upgrades are dropped', async () => {
-  const { root, radar, bin, env } = await setup({ planRoute: { status: 200, body: PLAN }, newLock: lock('4.17.21', '6.5.2'), prList: 'https://github.com/acme/app/pull/3\n' });
+  const { root, radar, bin, env } = await setup({ planRoute: { status: 200, body: PLAN }, newLock: lock('4.17.21', '6.5.2'), prList: 'https://github.com/acme/app/pull/3 Radar: fix 2 vulnerabilities in web/package-lock.json\n' });
   const r = await runScript('fix-prs.sh', { cwd: root, path: bin.dir, env });
   radar.close();
   assert.equal(r.code, 0, r.stdout + r.stderr);
@@ -100,6 +105,45 @@ test('an existing fix PR is updated and unresolved upgrades are dropped', async 
   assert.match(readFileSync(join(r.runner, 'radar-fix', 'body.md'), 'utf8'), /`qs`: npm did not resolve 6\.5\.3 or later/);
   assert.match(r.stdout, /Not fixed: qs: npm did not resolve 6\.5\.3 or later/);
   assert.deepEqual(JSON.parse(r.outputs['fix-prs']), ['https://github.com/acme/app/pull/3']);
+});
+
+const hashed = dir => `offseq-radar/fix/${dir.replaceAll('/', '-')}-${execFileSync('git', ['hash-object', '--stdin'], { input: dir, encoding: 'utf8' }).slice(0, 8)}`;
+
+test('directories that differ only in special characters get their own branch', async () => {
+  const { root, remote, radar, bin, env } = await setup({ dirs: ['a-b', 'a/b'] });
+  const r = await runScript('fix-prs.sh', { cwd: root, path: bin.dir, env });
+  radar.close();
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  for (const [branch, dir] of [['offseq-radar/fix/a-b', 'a-b'], [hashed('a/b'), 'a/b']]) {
+    assert.equal(git(remote, 'diff', '--name-only', 'main', branch), `${dir}/package-lock.json\n${dir}/package.json`);
+  }
+});
+
+test('a pull request opened under the unhashed branch keeps it only for its own lockfile', async () => {
+  for (const [dir, branch, url] of [['a/b', 'offseq-radar/fix/a-b', 'pull/4'], ['a_b/c', hashed('a_b/c'), 'pull/9']]) {
+    const { root, remote, radar, bin, env } = await setup({
+      dirs: [dir],
+      rules: [{ match: '^gh pr list .*--head offseq-radar/fix/(a-b|a_b-c) ', stdout: 'https://github.com/acme/app/pull/4 Radar: fix 1 vulnerability in a/b/package-lock.json\n' }]
+    });
+    const r = await runScript('fix-prs.sh', { cwd: root, path: bin.dir, env });
+    radar.close();
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.equal(git(remote, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/offseq-radar'), branch);
+    assert.deepEqual(JSON.parse(r.outputs['fix-prs']), [`https://github.com/acme/app/${url}`]);
+  }
+});
+
+test('a fork pull request from a branch of the same name is never taken over', async () => {
+  const { root, radar, bin, env } = await setup();
+  const r = await runScript('fix-prs.sh', { cwd: root, path: bin.dir, env });
+  radar.close();
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  const { args } = bin.calls().find(c => c.args[1] === 'list');
+  assert.match(args[args.indexOf('--json') + 1], /isCrossRepository/);
+  const pick = prs => execFileSync('jq', ['-r', args[args.indexOf('--jq') + 1]], { input: JSON.stringify(prs), encoding: 'utf8' });
+  const fork = { url: 'u/1', title: 'fork', isCrossRepository: true };
+  assert.equal(pick([fork]), '');
+  assert.equal(pick([fork, { url: 'u/2', title: 'own', isCrossRepository: false }]), 'u/2 own\n');
 });
 
 test('a free plan warns without failing or pushing', async () => {

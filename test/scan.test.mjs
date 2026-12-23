@@ -85,7 +85,7 @@ test('a merge-commit checkout passes the head check and a base checkout fails it
 });
 
 test('explicit fail-on and gate win over the config through the query', async () => {
-  const radar = await mockRadar({ '/api/v1/scan': { status: 200, body: { data: { summary: {} }, markdown: '', sarif: {} } } });
+  const radar = await mockRadar({ '/api/v1/scan': { status: 200, body: { data: { summary: {}, gate: { tripped: false, incomplete: false } }, markdown: '', sarif: {} } } });
   const { root } = prRepo();
   const r = await runScript('scan.sh', { cwd: root, env: inputs(radar.url, { RADAR_FAIL_ON: 'act-now', RADAR_GATE: 'all', RADAR_FILE: 'go.mod', RADAR_UPLOAD: 'false' }) });
   radar.close();
@@ -106,6 +106,8 @@ test('invalid inputs fail before any request', async () => {
     [{ RADAR_COMMENT: 'yes' }, /comment must be true, false or empty/],
     [{ RADAR_FIX_PRS: '1' }, /fix-prs must be true or false/],
     [{ RADAR_URL: 'file:///etc/passwd' }, /api-url must start with https:\/\//],
+    [{ RADAR_URL: 'http://radar.example' }, /api-url must start with https:\/\//],
+    [{ RADAR_URL: 'http://localhost.example' }, /api-url must start with https:\/\//],
     [{ RADAR_BASE_SHA: 'main; rm -rf /' }, /Unexpected base SHA/],
     [{ RADAR_FILE: 'nope.lock' }, /File not found: nope.lock/]
   ]) {
@@ -115,6 +117,15 @@ test('invalid inputs fail before any request', async () => {
   }
   radar.close();
   assert.equal(radar.requests.length, 0);
+});
+
+test('fail-on without a gate in the response fails the step', async () => {
+  const radar = await mockRadar({ '/api/v1/scan': { status: 200, body: { data: { summary: {} }, markdown: '', sarif: {} } } });
+  const { root } = prRepo();
+  const r = await runScript('scan.sh', { cwd: root, env: inputs(radar.url, { RADAR_FAIL_ON: 'high' }) });
+  radar.close();
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /::error::The Radar response has no gate result/);
 });
 
 test('server errors surface their message', async () => {

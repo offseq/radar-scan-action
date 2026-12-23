@@ -35,6 +35,12 @@ git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 config_json=null
 [ -f "$RADAR_CONFIG" ] && config_json=$(jq -Rs . "$RADAR_CONFIG")
 
+# Forks are left out: anyone can open a pull request from a branch of the same name there.
+open_pr() {
+  gh pr list --repo "$GITHUB_REPOSITORY" --head "$1" --state open --limit 100 --json url,title,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))[0] // empty | "\(.url) \(.title)"'
+}
+
 failed=0
 while IFS= read -r lock <&3; do
   dir=$(dirname "$lock")
@@ -48,7 +54,7 @@ while IFS= read -r lock <&3; do
     --argjson config "$config_json" --argjson allowMajor "$RADAR_ALLOW_MAJOR" \
     '{manifest: $manifest, lockfile: $lockfile, filename: $filename, allowMajor: $allowMajor} + (if $config then {config: $config} else {} end)' > "$tmp/request.json"
   status=$(curl -sS -o "$tmp/plan.json" -w '%{http_code}' -X POST "${RADAR_URL%/}/api/v1/fix/plan" \
-    -H "X-API-Key: $RADAR_API_KEY" -H 'Content-Type: application/json' --data-binary "@$tmp/request.json")
+    -H @<(printf 'X-API-Key: %s\n' "$RADAR_API_KEY") -H 'Content-Type: application/json' --data-binary "@$tmp/request.json")
   if [ "$status" = 403 ]; then
     echo "::warning::Fix PRs need a paid Radar plan: $(jq -r '.message // .error // empty | gsub("[\\r\\n]+"; " ")' "$tmp/plan.json" 2>/dev/null || true)"
     break
@@ -89,6 +95,15 @@ while IFS= read -r lock <&3; do
 
   slug=$([ "$dir" = . ] && echo root || echo "${dir//[^A-Za-z0-9_-]/-}")
   branch="offseq-radar/fix/$slug"
+  pr=
+  if [ "$dir" != . ] && { [ "$slug" != "$dir" ] || [ "$slug" = root ]; }; then
+    # The hash keeps a/b and a-b apart; a pull request opened before it was added keeps its branch.
+    pr=$(open_pr "$branch")
+    if [[ "$pr" != *" in $lock" ]]; then
+      pr=
+      branch+="-$(printf %s "$dir" | git hash-object --stdin | cut -c1-8)"
+    fi
+  fi
   [ "$branch" != "$default" ] || { echo "::error::Refusing to push to the default branch"; exit 1; }
   git add -- "$manifest" "$lock"
   if git diff --cached --quiet; then
@@ -101,7 +116,8 @@ while IFS= read -r lock <&3; do
   git reset -q "$start"
   git checkout -q -- "$manifest" "$lock"
 
-  url=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json url --jq '.[0].url // empty')
+  [ -n "$pr" ] || pr=$(open_pr "$branch")
+  url=${pr%% *}
   if [ -n "$url" ]; then
     gh pr edit "$url" --title "$title" --body-file "$tmp/body.md" > /dev/null
   elif ! url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$default" --head "$branch" --title "$title" --body-file "$tmp/body.md" 2> "$tmp/gh.err"); then
